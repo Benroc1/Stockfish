@@ -1112,8 +1112,9 @@ Value Search::Worker::search(
             }
         }
         // If the null move search only just failed low, a real move is likely
-        // to hold beta, so search the rest of the node one ply shallower.
-        else if (nullValue < beta && nullValue >= beta - 57 && depth >= 2)
+        // to hold beta, so search the rest of the node one ply shallower on
+        // even threads.
+        else if (nullValue < beta && nullValue >= beta - 57 && depth >= 2 && !(threadIdx & 1))
             depth--;
     }
 
