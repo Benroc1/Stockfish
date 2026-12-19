@@ -1112,9 +1112,22 @@ Value Search::Worker::search(
             }
         }
         // If the null move search only just failed low, a real move is likely
-        // to hold beta, so search the rest of the node one ply shallower.
+        // to hold beta. The null move score is only an upper bound, so the
+        // null move is searched again at the edge of the margin, and the rest
+        // of the node is searched one ply shallower when that confirms the
+        // near miss.
         else if (nullValue < beta && nullValue >= beta - 57 && depth >= 2)
-            depth--;
+        {
+            const Value nearBeta = beta - 57;
+
+            do_null_move(pos, ss);
+            const Value nearValue =
+              -search<NonPV>(pos, ss + 1, -nearBeta, -nearBeta + 1, depth - R, false);
+            undo_null_move(pos);
+
+            if (nearValue >= nearBeta)
+                depth--;
+        }
     }
 
     improving |= ss->staticEval >= beta;
