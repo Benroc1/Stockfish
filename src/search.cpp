@@ -1112,9 +1112,16 @@ Value Search::Worker::search(
             }
         }
         // If the null move search only just failed low, a real move is likely
-        // to hold beta, so search the rest of the node one ply shallower.
+        // to hold beta, so search the rest of the node shallower. The amount,
+        // in 1/1024 plies, rises with depth and is capped by a limit that
+        // falls with depth.
         else if (nullValue < beta && nullValue >= beta - 57 && depth >= 2)
-            depth--;
+        {
+            const int rise  = 824 + 102 * depth;
+            const int taper = 3417 - 69 * depth;
+
+            depth -= std::clamp(std::min(rise, taper) / 1024, 0, depth - 1);
+        }
     }
 
     improving |= ss->staticEval >= beta;
