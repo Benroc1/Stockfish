@@ -868,6 +868,7 @@ Value Search::Worker::search(
     Depth extension, newDepth;
     Value bestValue, value, eval, maxValue, probCutBeta;
     bool  improving, opponentWorsening;
+    bool  nearNullMiss = false;
 
     SearchedList capturesSearched;
     SearchedList quietsSearched;
@@ -1170,7 +1171,10 @@ Value Search::Worker::search(
         // If the null move search only just failed low, a real move is likely
         // to hold beta, so search the rest of the node one ply shallower.
         else if (nullValue >= beta - 57 && depth >= 2)
+        {
             depth--;
+            nearNullMiss = true;
+        }
     }
 
     improving |= ss->staticEval >= beta;
@@ -1567,6 +1571,14 @@ moves_loop:  // When in check, search starts here
         // principal variation or transposition table.
         if (threads.stop.load(std::memory_order_relaxed))
             return VALUE_ZERO;
+
+        // The near miss of the null move search predicted that a real move
+        // holds beta. If the first move fails low, give the ply back.
+        if (nearNullMiss && moveCount == 1 && value <= alpha)
+        {
+            depth++;
+            nearNullMiss = false;
+        }
 
         if (rootNode)
         {
