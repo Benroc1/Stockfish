@@ -1169,7 +1169,10 @@ Value Search::Worker::search(
         }
         // If the null move search only just failed low, a real move is likely
         // to hold beta, so search the rest of the node one ply shallower.
-        else if (nullValue >= beta - 57 && depth >= 2)
+        // This stops once the search of the current move has grown large,
+        // measured as the nodes of this thread times the number of threads.
+        else if (nullValue >= beta - 57 && depth >= 2
+                 && nodes * threads.size() < 4'000'000)
             depth--;
     }
 
