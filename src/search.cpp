@@ -1169,8 +1169,18 @@ Value Search::Worker::search(
         }
         // If the null move search only just failed low, a real move is likely
         // to hold beta, so search the rest of the node one ply shallower.
-        else if (nullValue >= beta - 57 && depth >= 2)
-            depth--;
+        // The margin shrinks as the search of the current move grows, measured
+        // as the nodes of this thread times the number of threads: it is full
+        // up to 1M nodes and falls linearly to zero at 4M.
+        else if (depth >= 2)
+        {
+            const i64 searched = i64(nodes * threads.size());
+            const int margin =
+              int(57 * std::clamp<i64>(4'000'000 - searched, 0, 3'000'000) / 3'000'000);
+
+            if (margin > 0 && nullValue >= beta - margin)
+                depth--;
+        }
     }
 
     improving |= ss->staticEval >= beta;
