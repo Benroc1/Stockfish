@@ -295,6 +295,17 @@ void promote_best_tb_move(RootMoves& rootMoves, const usize pvIdx, const bool st
     }
 }
 
+// Whether the side to move has a piece attacked by a less valuable enemy piece
+bool attacked_by_lesser(const Position& pos) {
+    const Color    us     = pos.side_to_move();
+    const Bitboard queens = pos.pieces(us, QUEEN);
+    const Bitboard majors = queens | pos.pieces(us, ROOK);
+
+    return (pos.threats_by(PAWN) & (majors | pos.pieces(us, KNIGHT, BISHOP)))
+        || ((pos.threats_by(KNIGHT) | pos.threats_by(BISHOP)) & majors)
+        || (pos.threats_by(ROOK) & queens);
+}
+
 }  // namespace
 
 Search::Worker::Worker(SharedState&                   sharedState,
@@ -1118,7 +1129,10 @@ Value Search::Worker::search(
                              - (2790 * improving + 316 * opponentWorsening) * futilityMult / 1024
                              + std::abs(correctionValue) / 187260;
 
-        if (eval - futilityMargin >= beta)
+        // If one of our pieces is attacked by a lesser piece, we have to spend the
+        // move on it, so require the margin of one more depth.
+        if (eval - futilityMargin >= beta
+            && (eval - futilityMargin - futilityMult >= beta || !attacked_by_lesser(pos)))
             return (702 * beta + 322 * eval) / 1024;
     }
 
