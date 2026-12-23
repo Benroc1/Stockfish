@@ -709,6 +709,9 @@ void Search::Worker::search_aspiration_window(Stack* ss, usize multiPV, int sear
     Value       alpha   = std::max(average - delta, -VALUE_INFINITE);
     Value       beta    = std::min(average + delta, VALUE_INFINITE);
 
+    // Whether the previous iteration already ended on a fail high
+    const bool lastFailedHigh = rootMoves[pvIdx].inexactLower;
+
     // Start with a small aspiration window and, in the case of a fail
     // high/low, enlarge the window progressively.
     int failedHighCnt = 0;
@@ -732,6 +735,12 @@ void Search::Worker::search_aspiration_window(Stack* ss, usize multiPV, int sear
         // safe because RootMoves is still valid, although it refers to
         // the previous iteration.
         if (threads.stop || (bestValue > alpha && bestValue < beta))
+            return;
+
+        // After a fail high, skip the re-search and let the next iteration resolve
+        // the score. Never do so twice in a row, as the other root moves are not
+        // searched after a fail high.
+        if (bestValue >= beta && !lastFailedHigh && multiPV == 1 && !is_decisive(bestValue))
             return;
 
         // When failing high/low give some update before a re-search. To avoid
