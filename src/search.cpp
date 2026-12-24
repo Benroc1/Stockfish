@@ -1134,7 +1134,18 @@ Value Search::Worker::search(
         R -= seekMate * R / 2;
         do_null_move(pos, ss);
 
-        Value nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, false);
+        // If the TT already refutes the null move at a slightly lower depth, use
+        // its value instead of searching.
+        auto [nullHit, nullData, nullWriter] = tt.probe(pos.key());
+        nullData.value = value_from_tt(nullData.value, ss->ply + 1, pos.rule50_count());
+
+        Value nullValue;
+        if (nullHit && is_valid(nullData.value) && !is_decisive(nullData.value)
+            && (nullData.bound & BOUND_LOWER) && nullData.value > -beta
+            && nullData.depth >= depth - R - 2)
+            nullValue = -nullData.value;
+        else
+            nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, false);
 
         undo_null_move(pos);
 
