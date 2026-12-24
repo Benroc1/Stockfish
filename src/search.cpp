@@ -709,7 +709,8 @@ void Search::Worker::search_aspiration_window(Stack* ss, usize multiPV, int sear
 
     // Start with a small aspiration window and, in the case of a fail
     // high/low, enlarge the window progressively.
-    int failedHighCnt = 0;
+    int  failedHighCnt = 0;
+    bool failedLow     = false;
     while (true)
     {
         // Adjust the effective depth searched, but ensure at least one
@@ -732,6 +733,12 @@ void Search::Worker::search_aspiration_window(Stack* ss, usize multiPV, int sear
         if (threads.stop || (bestValue > alpha && bestValue < beta))
             return;
 
+        // A fail high right after a fail low pins the score at the bound shared by the
+        // two searches. The other root moves have already failed low against it, so
+        // the best move is settled and there is no need to resolve the score.
+        if (failedLow && bestValue >= beta && multiPV == 1 && !is_decisive(bestValue))
+            return;
+
         // When failing high/low give some update before a re-search. To avoid
         // excessive output that could hang GUIs like Fritz 19, only start
         // at nodes > 10M (rather than depth N, which can be reached quickly).
@@ -746,6 +753,7 @@ void Search::Worker::search_aspiration_window(Stack* ss, usize multiPV, int sear
             alpha = std::max(bestValue - delta, -VALUE_INFINITE);
 
             failedHighCnt = 0;
+            failedLow     = true;
             if (is_mainthread())
                 main_manager()->stopOnPonderhit = false;
         }
@@ -754,6 +762,7 @@ void Search::Worker::search_aspiration_window(Stack* ss, usize multiPV, int sear
             alpha = std::max(beta - delta, alpha);
             beta  = std::min(bestValue + delta, VALUE_INFINITE);
             ++failedHighCnt;
+            failedLow = false;
         }
 
         delta += 49 * delta / 128;
