@@ -1165,9 +1165,15 @@ Value Search::Worker::search(
             }
         }
         // If the null move search only just failed low, a real move is likely
-        // to hold beta, so search the rest of the node one ply shallower.
+        // to hold beta, so search the rest of the node shallower. The reduction
+        // falls as the search of the current move grows, measured as the nodes
+        // of this thread times the number of threads: two plies at depth 12 and up
+        // below 1M nodes, one ply below 2.5M, none after that.
         else if (nullValue >= beta - 57 && depth >= 2)
-            depth--;
+        {
+            const u64 searched = nodes * threads.size();
+            depth -= (searched < 2'500'000) + (searched < 1'000'000 && depth >= 12);
+        }
     }
 
     improving |= ss->staticEval >= beta;
