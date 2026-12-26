@@ -19,6 +19,8 @@
 #ifndef NNZ_HELPER_H_INCLUDED
 #define NNZ_HELPER_H_INCLUDED
 
+#include <array>
+#include <cstring>
 #include <utility>
 
 #include "nnue_common.h"
@@ -29,35 +31,19 @@ namespace Stockfish::Eval::NNUE {
 template<usize Dimensions>
 struct NNZInfo {
 
-#if defined(USE_AVX512)
-    unsigned count = 0;
-    // indices of non-zero chunks
-    u16 nnz[Dimensions / 4];
+#if defined(USE_AVX512ICL)
+    // Nonzero input pairs, and 8 times their indices. Zeros follow the last ones.
+    unsigned       count = 0;
+    alignas(4) u16 pairs[Dimensions / 2 + 32];
+    u16            indices[Dimensions / 2 + 32];
 
-    #ifdef USE_AVX512ICL
     alignas(64) static constexpr auto Indices = []() {
         std::array<std::array<u16, 32>, 2> indices{};
         for (int i = 0; i < 2; ++i)
-        {
-            indices[i] = {0, 1, 2,  3,  16, 17, 18, 19, 4,  5,  6,  7,  20, 21, 22, 23,
-                          8, 9, 10, 11, 24, 25, 26, 27, 12, 13, 14, 15, 28, 29, 30, 31};
-            for (u16& m : indices[i])
-                m += u16(i * Dimensions / 8);
-        }
+            for (int j = 0; j < 32; ++j)
+                indices[i][j] = u16(8 * (i * Dimensions / 4 + j));
         return indices;
     }();
-    #else
-    alignas(64) static constexpr auto Indices = []() {
-        std::array<std::array<u32, 16>, 2> indices{};
-        for (int i = 0; i < 2; ++i)
-        {
-            indices[i] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
-            for (u32& m : indices[i])
-                m += i * Dimensions / 8;
-        }
-        return indices;
-    }();
-    #endif
 
     struct NNZCursor {
         NNZInfo& info;
@@ -71,20 +57,59 @@ struct NNZInfo {
         }
 
         void record2(SIMD::vec_t neurons1, SIMD::vec_t neurons2) {
-    #if defined(USE_AVX512ICL)
-            const __m512i increment = _mm512_set1_epi16(32);
+            const __m512i increment = _mm512_set1_epi16(8 * 32);
 
-            // Get a bitmask and gather non zero indices
-            const __m512i   inputV01 = _mm512_packs_epi32(neurons1, neurons2);
-            const __mmask32 nnzMask  = _mm512_test_epi16_mask(inputV01, inputV01);
+            for (auto neurons : {neurons1, neurons2})
+            {
+                // Avoid _mm512_mask_compressstoreu_epi16() as it's 256 uOps on Zen4
+                const __mmask32 nnzMask = _mm512_test_epi16_mask(neurons, neurons);
+                _mm512_storeu_si512(info.pairs + count,
+                                    _mm512_maskz_compress_epi16(nnzMask, neurons));
+                _mm512_storeu_si512(info.indices + count,
+                                    _mm512_maskz_compress_epi16(nnzMask, indices));
 
-            // Avoid _mm512_mask_compressstoreu_epi16() as it's 256 uOps on Zen4
-            __m512i nnzIndices = _mm512_maskz_compress_epi16(nnzMask, indices);
-            _mm512_storeu_si512(info.nnz + count, nnzIndices);
+                count += popcount(nnzMask);
+                indices = _mm512_add_epi16(indices, increment);
+            }
+        }
 
-            count += popcount(nnzMask);
-            indices = _mm512_add_epi16(indices, increment);
-    #else
+        ~NNZCursor() {
+            info.count = count;
+            // AffineTransformSparseInput reads four entries at a time
+            std::memset(info.pairs + count, 0, 4 * sizeof(u16));
+            std::memset(info.indices + count, 0, 4 * sizeof(u16));
+        }
+    };
+
+    NNZCursor make_cursor(bool perspective) { return {*this, perspective, count}; }
+#elif defined(USE_AVX512)
+    unsigned count = 0;
+    // indices of non-zero chunks
+    u16 nnz[Dimensions / 4];
+
+    alignas(64) static constexpr auto Indices = []() {
+        std::array<std::array<u32, 16>, 2> indices{};
+        for (int i = 0; i < 2; ++i)
+        {
+            indices[i] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+            for (u32& m : indices[i])
+                m += i * Dimensions / 8;
+        }
+        return indices;
+    }();
+
+    struct NNZCursor {
+        NNZInfo& info;
+        __m512i  indices;
+        unsigned count;
+
+        NNZCursor(NNZInfo& info_, bool perspective, unsigned count_) :
+            info(info_),
+            count(count_) {
+            indices = _mm512_load_si512(&Indices[perspective]);
+        }
+
+        void record2(SIMD::vec_t neurons1, SIMD::vec_t neurons2) {
             const __m512i increment = _mm512_set1_epi32(16);
 
             for (auto neurons : {neurons1, neurons2})
@@ -97,7 +122,6 @@ struct NNZInfo {
                 count += popcount(nnzMask);
                 indices = _mm512_add_epi32(indices, increment);
             }
-    #endif
         }
 
         ~NNZCursor() { info.count = count; }

@@ -59,7 +59,9 @@ class AffineTransformSparseInput {
     static constexpr IndexType PaddedOutputDimensions =
       ceil_to_multiple<IndexType>(OutputDimensions, MaxSimdWidth);
 
-#if (defined(USE_SSSE3) || defined(USE_LSX) || defined(USE_LASX) || (USE_NEON >= 8))
+#if defined(USE_AVX512ICL)
+    static constexpr IndexType ChunkSize = 2;
+#elif (defined(USE_SSSE3) || defined(USE_LSX) || defined(USE_LASX) || (USE_NEON >= 8))
     static constexpr IndexType ChunkSize = 4;
 #elif defined(USE_SSE2) && !defined(__VSX__)
     // The PowerPC VSX build also sets USE_SSE2 and uses the dense weight layout.
@@ -114,11 +116,46 @@ class AffineTransformSparseInput {
     }
 
     // Forward propagation
-    void propagate(const InputType*                        input,
+    void propagate([[maybe_unused]] const InputType*       input,
                    OutputType*                             output,
                    [[maybe_unused]] const NNZInfo<InDims>& nnzInfo) const {
 
-#if (defined(USE_SSSE3) || defined(USE_LSX) || defined(USE_LASX) || (USE_NEON >= 8))
+#if defined(USE_AVX512ICL)
+        static_assert(OutputDimensions == 32);
+
+        // A column of 2-byte weight pairs is a single cache line. Skipping zero inputs in
+        // pairs instead of groups of four loads fewer lines. Interleaving two columns then
+        // gives the groups of four that the dot product needs. The accumulators are split
+        // into two dependency chains.
+        __m512i lo[2], hi[2];
+        lo[0] = lo[1] = hi[0] = hi[1] = _mm512_setzero_si512();
+
+        const i64* weights_cp = reinterpret_cast<const i64*>(weights);
+
+        for (IndexType i = 0; i < nnzInfo.count; i += 4)
+            UNROLLED_FOR (IndexType k = 0; k < 2; ++k)
+            {
+                const auto*   pairs = reinterpret_cast<const u8*>(&nnzInfo.pairs[i + 2 * k]);
+                const auto*   idx   = &nnzInfo.indices[i + 2 * k];
+                const __m512i in    = _mm512_set1_epi32(load_as<i32>(pairs));
+                const __m512i col0  = _mm512_load_si512(&weights_cp[idx[0]]);
+                const __m512i col1  = _mm512_load_si512(&weights_cp[idx[1]]);
+                SIMD::m512_add_dpbusd_epi32(lo[k], in, _mm512_unpacklo_epi16(col0, col1));
+                SIMD::m512_add_dpbusd_epi32(hi[k], in, _mm512_unpackhi_epi16(col0, col1));
+            }
+
+        lo[0] = _mm512_add_epi32(lo[0], lo[1]);
+        hi[0] = _mm512_add_epi32(hi[0], hi[1]);
+
+        // Restore the output order, as unpacking works within 128-bit lanes
+        const __m512i order0  = _mm512_setr_epi64(0, 1, 8, 9, 2, 3, 10, 11);
+        const __m512i order1  = _mm512_setr_epi64(4, 5, 12, 13, 6, 7, 14, 15);
+        const auto*   biasvec = reinterpret_cast<const __m512i*>(biases);
+        auto*         outptr  = reinterpret_cast<__m512i*>(output);
+        outptr[0] = _mm512_add_epi32(biasvec[0], _mm512_permutex2var_epi64(lo[0], order0, hi[0]));
+        outptr[1] = _mm512_add_epi32(biasvec[1], _mm512_permutex2var_epi64(lo[0], order1, hi[0]));
+
+#elif (defined(USE_SSSE3) || defined(USE_LSX) || defined(USE_LASX) || (USE_NEON >= 8))
     #if defined(USE_AVX512)
         using invec_t  = __m512i;
         using outvec_t = __m512i;

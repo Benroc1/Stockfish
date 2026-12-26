@@ -217,7 +217,7 @@ class FeatureTransformer {
 
         const vec_t* in0 = reinterpret_cast<const vec_t*>(&accumulation[0]);
         const vec_t* in1 = reinterpret_cast<const vec_t*>(&accumulation[HalfDimensions / 2]);
-        vec_t*       out = reinterpret_cast<vec_t*>(output + offset);
+        [[maybe_unused]] vec_t* out = reinterpret_cast<vec_t*>(output + offset);
 
         // Per the NNUE architecture, here we want to multiply pairs of
         // clipped elements and divide the product by 512. To do this,
@@ -303,7 +303,10 @@ class FeatureTransformer {
                 vec_t result = vec_packus_16(pa, pb);
     #endif
 
-                packed[k] = out[j + k] = result;
+                packed[k] = result;
+    #if !defined(USE_AVX512ICL)  // the cursor copies the nonzero outputs
+                out[j + k] = result;
+    #endif
             }
 
             cursor.record2(packed[0], packed[1]);
