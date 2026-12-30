@@ -434,7 +434,10 @@ bool Search::Worker::iterative_deepening() {
     }
 
     for (int i = 0; i <= MAX_PLY + 2; ++i)
-        (ss + i)->ply = i;
+    {
+        (ss + i)->ply       = i;
+        (ss + i)->knownEval = VALUE_NONE;
+    }
 
     ss->pv = &pv;
 
@@ -944,7 +947,9 @@ Value Search::Worker::search(
     else
     {
         // Never assume anything about values stored in TT
-        unadjustedStaticEval = is_valid(ttData.eval) ? ttData.eval : evaluate(pos);
+        unadjustedStaticEval = is_valid(ttData.eval)     ? ttData.eval
+                             : is_valid(ss->knownEval) ? ss->knownEval
+                                                       : evaluate(pos);
         ss->staticEval       = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
         // ttValue can be used as a better position evaluation
         eval = supports_eval_adjustment(ttData, ss->staticEval) ? ttData.value : ss->staticEval;
@@ -1473,8 +1478,19 @@ moves_loop:  // When in check, search starts here
             // Decrease/increase reduction for moves with a good/bad history
             r -= ss->statScore * 429 / 4096;
 
-            if (!capture && alpha != -VALUE_INFINITE && !is_decisive(alpha))
+            if (!capture && givesCheck && alpha != -VALUE_INFINITE && !is_decisive(alpha))
                 r += 3 * std::clamp(alpha - eval, -64, 96);
+
+            // The static eval after the move tells more about its chances to raise alpha
+            // than anything known before. The child needs it anyway and gets it from here.
+            if (depth >= 2 && moveCount > 1 && !givesCheck && !is_decisive(alpha))
+            {
+                const auto  childData = std::get<1>(tt.probe(pos.key()));
+                const Value childEval = is_valid(childData.eval) ? childData.eval : evaluate(pos);
+
+                (ss + 1)->knownEval = childEval;
+                r += 5 * std::clamp(alpha + childEval, -100, 300) - 800;
+            }
 
             // Scale up reductions for expected ALL nodes
             if (allNode)
@@ -1497,7 +1513,8 @@ moves_loop:  // When in check, search starts here
 
             ss->reduction = newDepth - d;
             value         = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, d, true);
-            ss->reduction = 0;
+            ss->reduction       = 0;
+            (ss + 1)->knownEval = VALUE_NONE;
 
             // Do a full-depth search when reduced LMR search fails high
             // (*Scaler) Shallower searches here don't scale well
