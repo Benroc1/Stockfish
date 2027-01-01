@@ -1096,9 +1096,6 @@ Value Search::Worker::search(
         (ss - 1)->siblingGain += (evalDiff - baseline) / 4;
         evalDiff -= baseline;
 
-        if ((ss - 2)->currentMove.is_ok())
-            (*(ss - 2)->continuationHistory)[pos.piece_on(prevSq)][prevSq] << evalDiff * 4 + 112;
-
         mainHistory[~us][(ss - 1)->currentMove.raw()] << evalDiff * 10;
         if (!ttHit && type_of(pos.piece_on(prevSq)) != PAWN
             && (ss - 1)->currentMove.type_of() != PROMOTION)
